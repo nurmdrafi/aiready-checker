@@ -29,7 +29,7 @@ def test_audit_with_mock_transport(monkeypatch):
         if path in ("/llms.txt", "/llms-full.txt"):
             return httpx.Response(404)
         if path == "/sitemap.xml":
-            return httpx.Response(200, text="<urlset></urlset>")
+            return httpx.Response(200, text='<urlset><url><loc>https://example.com/sampled</loc></url></urlset>')
         if request.headers.get("accept") == "text/markdown":
             return httpx.Response(200, text="# markdown", headers={"content-type": "text/markdown"})
         return httpx.Response(200, text='<html><head><title>Test</title><meta name="description" content="A test"><link rel="alternate" type="text/markdown" href="/index.md"></head><body><h1>Welcome</h1>' + "Useful content " * 50 + '</body></html>')
@@ -40,10 +40,13 @@ def test_audit_with_mock_transport(monkeypatch):
         original(self, *args, **kwargs)
     monkeypatch.setattr(httpx.Client, "__init__", patched_init)
 
-    report = audit("https://example.com")
+    report = audit("https://example.com", probe_user_agents=True, sitemap_pages=1)
     assert report.max_score == 100
     assert 0 <= report.score <= report.max_score
     assert any(c.name == "robots.txt AI crawler policy" for c in report.checks)
+    assert any(c.name == "Live user-agent response probes (simulated, non-scoring)" for c in report.checks)
+    sampled = next(c for c in report.checks if c.name == "Sitemap page response sample (live, non-scoring)")
+    assert sampled.details["checked"] == 1
     assert report.to_dict()["url"] == "https://example.com"
 
 
