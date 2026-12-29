@@ -1,29 +1,25 @@
-name: Create GitHub release
+name: Release to PyPI
 on:
-  push:
-    tags:
-      - "v*"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to publish (for example v0.1.0)
+        required: true
+        type: string
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
-  release:
+  publish:
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write # PyPI trusted publishing
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
       - uses: astral-sh/setup-uv@v6
-      - name: Verify tag matches package version
-        shell: bash
-        run: |
-          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          test "$GITHUB_REF_NAME" = "v$version" || { echo "Tag must be v$version" >&2; exit 1; }
       - run: uv build
-      - name: Publish GitHub release with artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
-          gh workflow run publish.yml --ref main -f tag="$GITHUB_REF_NAME"
+      - run: uv publish
