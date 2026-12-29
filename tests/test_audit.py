@@ -6,6 +6,15 @@ import pytest
 from aiready_checker.audit import PageParser, audit
 
 
+@pytest.fixture(autouse=True)
+def public_dns_stub(monkeypatch):
+    import socket
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, **kwargs: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))
+    ])
+
+
 def test_page_parser_extracts_metadata_and_schema():
     parser = PageParser()
     parser.feed('<title>Hello</title><meta name="description" content="Desc"><h1>Hi</h1><script type="application/ld+json">{"@type":"Organization"}</script>')
@@ -247,3 +256,132 @@ def test_package_version_matches_installed_metadata():
     from aiready_checker import __version__
 
     assert __version__ == version("aiready-checker")
+
+
+def test_parser_ignores_script_style_and_noscript_text_but_keeps_jsonld():
+    parser = PageParser()
+    parser.feed('<script>"fake content " * 1000</script><style>lots of css text</style><noscript>fallback words</noscript><script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization"}</script><p>Visible</p>')
+    assert parser.initial_text == len("Visible")
+    assert parser.schema_types == ["Organization"]
+    assert parser.schema_org_context is True
+
+
+def test_cross_host_main_redirect_is_followed_safely_and_audits_final_host(monkeypatch):
+    requested_hosts = []
+    def handler(request):
+        requested_hosts.append(request.url.host)
+        if request.url.host == "example.com" and request.url.path == "/":
+            return httpx.Response(301, headers={"location": "https://www.example.com/"})
+        if request.url.path == "/robots.txt": return httpx.Response(503)
+        if request.url.path in ("/sitemap.xml", "/llms.txt", "/llms-full.txt"): return httpx.Response(404)
+        if request.headers.get("accept") == "text/markdown":
+            return httpx.Response(200, text="<html>not markdown</html>", headers={"content-type": "text/html"})
+        return httpx.Response(200, text="<html><body><script>" + "x" * 1600 + "</script></body></html>", headers={"content-type": "text/html"})
+
+    original = httpx.Client.__init__
+    def patched_init(self, *args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        original(self, *args, **kwargs)
+    monkeypatch.setattr(httpx.Client, "__init__", patched_init)
+    report = audit("https://example.com/")
+    assert report.url == "https://www.example.com/"
+    assert "www.example.com" in requested_hosts
+    robots = next(c for c in report.checks if c.name == "robots.txt AI crawler policy")
+    assert robots.details["state"] == "unreachable_5xx"
+    assert "HTTP 503" in robots.summary and "complete disallow" in robots.summary
+    markdown = next(c for c in report.checks if c.name == "Markdown discovery and delivery")
+    assert markdown.details["html_response_rejected"] is True
+    content = next(c for c in report.checks if c.name == "Initial HTML and content structure")
+    assert content.details["initial_text_chars"] < 100
+
+
+def test_html_fallback_is_not_counted_as_llms_txt(monkeypatch):
+    def handler(request):
+        if request.url.path == "/":
+            return httpx.Response(200, text="<html><body>Page</body></html>", headers={"content-type": "text/html"})
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="<html><body>User-agent: * Allow: /</body></html>", headers={"content-type": "text/html"})
+        if request.url.path == "/sitemap.xml": return httpx.Response(404)
+        if request.headers.get("accept") == "text/markdown":
+            return httpx.Response(200, text="# page", headers={"content-type": "text/markdown"})
+        return httpx.Response(200, text="<html><body>Not found</body></html>", headers={"content-type": "text/html"})
+
+    original = httpx.Client.__init__
+    def patched_init(self, *args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        original(self, *args, **kwargs)
+    monkeypatch.setattr(httpx.Client, "__init__", patched_init)
+    report = audit("https://example.com/")
+    robots = next(c for c in report.checks if c.name == "robots.txt AI crawler policy")
+    assert robots.details["state"] == "invalid_html" and robots.score == 0
+    llms = next(c for c in report.checks if c.name == "llms.txt knowledge file")
+    assert llms.details["present"] is False and llms.score == 0
+    assert llms.details["fetch_errors"]["/llms.txt"] == "HTML response rejected"
+
+
+def test_jsonld_score_distinguishes_schema_context():
+    no_context = PageParser()
+    no_context.feed('<script type="application/ld+json">{"@type":"Organization"}</script>')
+    with_context = PageParser()
+    with_context.feed('<script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization"}</script>')
+    assert 5 + 5 * bool(no_context.schema_types) + 5 * no_context.schema_org_context == 10
+    assert 5 + 5 * bool(with_context.schema_types) + 5 * with_context.schema_org_context == 15
+
+
+def test_public_network_backend_falls_back_to_next_public_address(monkeypatch):
+    import socket
+    import httpcore
+    from aiready_checker.audit import _PublicNetworkBackend
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2606:4700:4700::1111", 443, 0, 0)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+    ])
+    attempted = []
+    def dial(self, host, port, *args, **kwargs):
+        attempted.append(host)
+        if ":" in host: raise httpcore.ConnectError("unavailable IPv6")
+        return "connected"
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", dial)
+    assert _PublicNetworkBackend().connect_tcp("dualstack.example", 443) == "connected"
+    assert attempted == ["2606:4700:4700::1111", "93.184.216.34"]
+
+
+def test_fetch_enforces_response_size_limit():
+    from aiready_checker.audit import _fetch
+
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"12345")))
+    response, error = _fetch(client, "https://example.com/", max_bytes=3)
+    client.close()
+    assert response is None and "3-byte limit" in error
+
+
+@pytest.fixture(autouse=True)
+def public_dns_stub(monkeypatch):
+    import socket
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, **kwargs: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))
+    ])
+
+
+def test_audit_jsonld_points_require_distinct_evidence(monkeypatch):
+    def handler(request):
+        if request.url.path == "/":
+            context = '"@context":"https://schema.org",' if request.url.params.get("schema") == "yes" else ""
+            return httpx.Response(200, text=f'<html><body><script type="application/ld+json">{{{context}"@type":"Organization"}}</script></body></html>', headers={"content-type": "text/html"})
+        if request.url.path in ("/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt"):
+            return httpx.Response(404)
+        return httpx.Response(200, text="<html></html>", headers={"content-type": "text/html"})
+
+    original = httpx.Client.__init__
+    def patched_init(self, *args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        original(self, *args, **kwargs)
+    monkeypatch.setattr(httpx.Client, "__init__", patched_init)
+    without_context = audit("https://example.com/?schema=no")
+    with_context = audit("https://example.com/?schema=yes")
+    check_without = next(c for c in without_context.checks if c.name == "JSON-LD structured data")
+    check_with = next(c for c in with_context.checks if c.name == "JSON-LD structured data")
+    assert check_without.score == 10
+    assert check_with.score == 15

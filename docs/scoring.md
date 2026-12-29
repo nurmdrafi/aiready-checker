@@ -33,7 +33,7 @@ Please open an issue before proposing major scoring changes. Reports should incl
 
 Robots fetch outcomes are distinguished: 4xx means unavailable/missing and is treated as unspecified; a successful empty file is also unspecified. RFC 9309 requires crawlers to assume complete disallow during 5xx/network unreachability, so the checker does not award the default-allow points for those states. This is a diagnostic convention, not access control.
 
-Security headers are listed as a separate technical observation and do not contribute to the 100-point readiness score. Sitemap XML is parsed with the standard library (DTD/entity declarations rejected), capped at 2 MB/10,000 parsed entries, and at most five robots-declared sitemap URLs are fetched. Requests validate all DNS answers and pin TCP connections to a public IP to reduce DNS-rebinding SSRF exposure.
+Security headers are listed as a separate technical observation and do not contribute to the 100-point readiness score. Sitemap XML is parsed with the standard library (DTD/entity declarations rejected), capped at 2 MB/10,000 parsed entries, and at most five robots-declared sitemap URLs are fetched. Requests validate all DNS answers, pin TCP connections to vetted public IPs, and try subsequent public addresses when an earlier address cannot connect. Main-page redirects can cross public hosts, with every hop revalidated; subsidiary checks remain same-origin. HTTP responses are size-bounded. HTML fallback responses are rejected for robots.txt, llms.txt, and Markdown negotiation. JSON-LD points distinguish parseable JSON, a detected type, and an explicit schema.org context.
 
 
 ## Optional live checks

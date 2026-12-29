@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Follow and revalidate public cross-host main-page redirects; ignore script/style/noscript text and reject HTML error-page fallbacks for robots/llms/Markdown checks.
+- Clarify robots 5xx/network messaging and correct JSON-LD scoring signals.
+- Bound all HTTP response bodies, retry later vetted public IP addresses, and constrain tested httpx versions.
+
 ## 0.2.0 — 2026-12-29
 
 ### Added

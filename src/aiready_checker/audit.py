@@ -34,8 +34,16 @@ class _PublicNetworkBackend(httpcore.SyncBackend):
         if not addresses or any(not addr.is_global for addr in addresses):
             raise ValueError(f"Refusing non-public destination: {host}")
         # The TLS layer still receives the original URL hostname for SNI and
-        # certificate validation; only the underlying TCP dial uses this IP.
-        return super().connect_tcp(str(addresses[0]), port, timeout, local_address, socket_options)
+        # certificate validation; only the underlying TCP dial uses each IP.
+        last_error = None
+        for address in addresses:
+            try:
+                return super().connect_tcp(str(address), port, timeout, local_address, socket_options)
+            except (httpcore.NetworkError, OSError) as exc:
+                last_error = exc
+        if last_error:
+            raise last_error
+        raise OSError(f"No connectable public addresses for {host}")
 
 
 class PublicHTTPTransport(httpx.HTTPTransport):
@@ -68,15 +76,26 @@ class PageParser(HTMLParser):
         self.language = ""
         self.jsonld_blocks: List[str] = []
         self.schema_types: List[str] = []
+        self.schema_org_context = False
         self.links: List[dict] = []
         self.in_title = False
         self.in_jsonld = False
+        self.ignored_content: Optional[str] = None
         self.jsonld_text = ""
         self.in_heading: Optional[str] = None
         self.initial_text = 0
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
+        if self.ignored_content:
+            return
         a = dict(attrs)
+        if tag in ("script", "style", "noscript"):
+            if tag == "script" and a.get("type", "").lower() == "application/ld+json":
+                self.in_jsonld = True
+                self.jsonld_text = ""
+            else:
+                self.ignored_content = tag
+            return
         if tag == "html": self.language = a.get("lang", "")
         if tag == "title": self.in_title = True
         if tag == "meta" and a.get("name", "").lower() == "description": self.description = a.get("content", "")
@@ -88,11 +107,12 @@ class PageParser(HTMLParser):
         if tag == "img":
             self.image_count += 1
             if a.get("alt") is not None: self.images_with_alt += 1
-        if tag == "script" and a.get("type", "").lower() == "application/ld+json":
-            self.in_jsonld = True
-            self.jsonld_text = ""
 
     def handle_endtag(self, tag: str) -> None:
+        if self.ignored_content:
+            if tag == self.ignored_content:
+                self.ignored_content = None
+            return
         if tag == "title": self.in_title = False
         if tag in self.headings and self.in_heading == tag: self.in_heading = None
         if tag == "script" and self.in_jsonld:
@@ -102,8 +122,18 @@ class PageParser(HTMLParser):
                 data = json.loads(self.jsonld_text)
             except (ValueError, TypeError):
                 return
+
+            def has_schema_context(value: Any) -> bool:
+                if isinstance(value, str): return "schema.org" in value.lower()
+                if isinstance(value, list): return any(has_schema_context(item) for item in value)
+                if isinstance(value, dict):
+                    return any(key == "@vocab" and isinstance(item, str) and "schema.org" in item.lower()
+                               for key, item in value.items())
+                return False
+
             def collect(value: Any) -> None:
                 if isinstance(value, dict):
+                    self.schema_org_context = self.schema_org_context or has_schema_context(value.get("@context"))
                     typ = value.get("@type")
                     if isinstance(typ, str): self.schema_types.append(typ)
                     elif isinstance(typ, list): self.schema_types.extend(str(x) for x in typ if x)
@@ -114,6 +144,8 @@ class PageParser(HTMLParser):
             collect(data)
 
     def handle_data(self, data: str) -> None:
+        if self.ignored_content:
+            return
         if self.in_title: self.title += data
         if self.in_jsonld: self.jsonld_text += data
         elif self.in_heading is None: self.initial_text += len(data.strip())
@@ -134,6 +166,14 @@ def _result(name: str, score: int, maximum: int, summary: str, details: dict, re
     return CheckResult(name, score, maximum, status, summary, details, [recommendation] if recommendation else [])
 
 
+def _is_html_response(response: httpx.Response) -> bool:
+    content_type = response.headers.get("content-type", "").lower()
+    if "text/html" in content_type or "application/xhtml+xml" in content_type:
+        return True
+    prefix = response.text[:1024].lstrip().lower()
+    return bool(re.match(r"(?:<!doctype\s+html|<html(?:\s|>))", prefix))
+
+
 def _public_url(url: str) -> None:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
@@ -151,7 +191,7 @@ def _public_url(url: str) -> None:
 
 
 def _fetch(client: httpx.Client, url: str, *, headers: Optional[dict] = None,
-           follow_redirects: Optional[bool] = None, max_bytes: Optional[int] = None) -> Tuple[Optional[httpx.Response], Optional[str]]:
+           allow_cross_origin_redirects: bool = False, max_bytes: Optional[int] = 5_000_000) -> Tuple[Optional[httpx.Response], Optional[str]]:
     try:
         current = url
         for _ in range(6):
@@ -161,7 +201,8 @@ def _fetch(client: httpx.Client, url: str, *, headers: Optional[dict] = None,
                     location = streamed.headers.get("location")
                     if not location: return httpx.Response(streamed.status_code, headers=streamed.headers, request=streamed.request), None
                     destination = urljoin(str(streamed.url), location)
-                    if urlparse(destination).netloc.lower() != urlparse(current).netloc.lower():
+                    if (not allow_cross_origin_redirects and
+                            urlparse(destination).netloc.lower() != urlparse(current).netloc.lower()):
                         return httpx.Response(streamed.status_code, headers=streamed.headers, request=streamed.request), None
                     current = destination
                     continue
@@ -173,7 +214,7 @@ def _fetch(client: httpx.Client, url: str, *, headers: Optional[dict] = None,
                 response = httpx.Response(streamed.status_code, headers=streamed.headers, content=bytes(body), request=streamed.request)
                 return response, None
         return None, "redirect limit exceeded"
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, ValueError, OSError) as exc:
         return None, f"{type(exc).__name__}: {exc}"
 
 
@@ -247,19 +288,29 @@ def audit(url: str, timeout: float = 15.0, *, probe_user_agents: bool = False, s
     base = f"{parsed.scheme}://{parsed.netloc}"
     headers = {"User-Agent": "aiready-checker/0.1 (+https://github.com/nurmdrafi/aiready-checker)"}
     with httpx.Client(timeout=timeout, follow_redirects=False, headers=headers, transport=PublicHTTPTransport(timeout)) as client:
-        page, error = _fetch(client, url)
+        page, error = _fetch(client, url, allow_cross_origin_redirects=True)
         if page is None:
             raise RuntimeError(f"Could not fetch {url}: {error}")
-        if page.status_code >= 400:
-            raise RuntimeError(f"Main page returned HTTP {page.status_code}: {page.url}")
+        if page.status_code >= 400 or page.is_redirect:
+            raise RuntimeError(f"Main page did not reach a successful response (HTTP {page.status_code}): {page.url}")
+        # Audit the final public origin after safe redirects, not the empty
+        # redirect response or the pre-redirect hostname.
+        parsed = urlparse(str(page.url))
+        base = f"{parsed.scheme}://{parsed.netloc}"
+        url = str(page.url)
         parser = PageParser()
         parser.feed(page.text)
         checks: List[CheckResult] = []
 
         robots_url = base + "/robots.txt"
-        robots_res, robots_error = _fetch(client, robots_url)
-        robots_text = robots_res.text if robots_res and robots_res.status_code == 200 else ""
-        robots_state = ("network_error" if robots_error else "missing_4xx" if robots_res and 400 <= robots_res.status_code < 500 else "unreachable_5xx" if robots_res and robots_res.status_code >= 500 else "empty" if robots_res and not robots_res.text.strip() else "available")
+        robots_res, robots_error = _fetch(client, robots_url, max_bytes=1_000_000)
+        robots_html = bool(robots_res and robots_res.status_code == 200 and _is_html_response(robots_res))
+        robots_text = robots_res.text if robots_res and robots_res.status_code == 200 and not robots_html else ""
+        robots_state = ("network_error" if robots_error else
+                        "missing_4xx" if robots_res and 400 <= robots_res.status_code < 500 else
+                        "unreachable_5xx" if robots_res and robots_res.status_code >= 500 else
+                        "invalid_html" if robots_html else
+                        "empty" if robots_res and not robots_res.text.strip() else "available")
         decisions: Dict[str, Dict[str, bool]] = {}
         delays: Dict[str, Optional[float]] = {}
         if robots_text:
@@ -277,9 +328,15 @@ def audit(url: str, timeout: float = 15.0, *, probe_user_agents: bool = False, s
             summary = f"{allowed_visibility}/{visibility_total} search/user-fetch agents are permitted; training agents reported separately"
         else:
             robots_score = 10 if robots_state in ("missing_4xx", "empty") else 0
-            summary = "No robots.txt; crawler access is unspecified (normally not restricted by robots rules)"
+            summary = {
+                "missing_4xx": f"robots.txt unavailable (HTTP {robots_res.status_code}); access is unspecified",
+                "empty": "robots.txt is empty; access is unspecified",
+                "unreachable_5xx": f"robots.txt unreachable (HTTP {robots_res.status_code}); RFC 9309 calls for complete disallow while unreachable",
+                "network_error": "robots.txt network error; RFC 9309 calls for complete disallow while unreachable",
+                "invalid_html": "robots.txt endpoint returned HTML, not a robots policy",
+            }.get(robots_state, "robots.txt is unavailable; crawler policy could not be determined")
         checks.append(_result("robots.txt AI crawler policy", robots_score, 20, summary,
-            {"present": bool(robots_text), "state": robots_state, "status": robots_res.status_code if robots_res else None, "fetch_error": robots_error,
+            {"present": bool(robots_text), "state": robots_state, "status": robots_res.status_code if robots_res else None, "fetch_error": robots_error, "html_response_rejected": robots_html,
              "agents_by_intent": decisions or {"status": "unspecified (default allow convention)"},
              "crawl_delay_seconds": delays,
              "note": "Training-agent policy is informational; opting out of training does not itself reduce search visibility."},
@@ -315,9 +372,10 @@ def audit(url: str, timeout: float = 15.0, *, probe_user_agents: bool = False, s
         llms: Dict[str, str] = {}
         llms_fetch: Dict[str, Optional[str]] = {}
         for path in ("/llms.txt", "/llms-full.txt"):
-            response, fetch_error = _fetch(client, base + path)
-            llms[path] = response.text if response and response.status_code == 200 else ""
-            llms_fetch[path] = fetch_error
+            response, fetch_error = _fetch(client, base + path, max_bytes=1_000_000)
+            html_response = bool(response and response.status_code == 200 and _is_html_response(response))
+            llms[path] = response.text if response and response.status_code == 200 and not html_response else ""
+            llms_fetch[path] = "HTML response rejected" if html_response else fetch_error
         text = llms["/llms.txt"]
         if text:
             facts = _llms_facts(text)
@@ -328,7 +386,7 @@ def audit(url: str, timeout: float = 15.0, *, probe_user_agents: bool = False, s
                 if urlparse(target).netloc != parsed.netloc: continue
                 checked += 1
                 # Don't follow a same-origin link's redirect to an unrelated host.
-                link_res, link_error = _fetch(client, target, follow_redirects=False)
+                link_res, link_error = _fetch(client, target)
                 link_results.append({"url": target, "status": link_res.status_code if link_res else None,
                                      "ok": bool(link_res and 200 <= link_res.status_code < 300),
                                      "redirect_location": link_res.headers.get("location") if link_res and 300 <= link_res.status_code < 400 else None,
@@ -354,13 +412,14 @@ def audit(url: str, timeout: float = 15.0, *, probe_user_agents: bool = False, s
         rel_alternate = any(x.get("type") == "text/markdown" and "alternate" in x.get("rel", "").split() for x in parser.links)
         rel_describedby = any("describedby" in x.get("rel", "").split() and "llms.txt" in x.get("href", "").lower() for x in parser.links)
         md_res, md_error = _fetch(client, url, headers={"Accept": "text/markdown"})
-        negotiation = bool(md_res and md_res.status_code < 400 and "markdown" in md_res.headers.get("content-type", "").lower())
+        md_html = bool(md_res and _is_html_response(md_res))
+        negotiation = bool(md_res and 200 <= md_res.status_code < 300 and not md_html and "markdown" in md_res.headers.get("content-type", "").lower())
         varies_accept = bool(md_res and "accept" in md_res.headers.get("vary", "").lower())
         md_score = 5 * int(rel_alternate) + 5 * int(negotiation) + 5 * int(rel_describedby)
         checks.append(_result("Markdown discovery and delivery", md_score, 15,
             "Markdown alternate, llms.txt discovery relation, and Accept negotiation checked",
             {"alternate_markdown_link": rel_alternate, "llms_describedby_link": rel_describedby,
-             "accept_negotiation": negotiation, "vary_accept": varies_accept, "fetch_error": md_error},
+             "accept_negotiation": negotiation, "html_response_rejected": md_html, "vary_accept": varies_accept, "fetch_error": md_error},
             "Advertise a Markdown alternate and llms.txt with link relations; support Accept: text/markdown and Vary: Accept."))
 
         valid_jsonld = 0
@@ -368,10 +427,11 @@ def audit(url: str, timeout: float = 15.0, *, probe_user_agents: bool = False, s
             try: json.loads(block); valid_jsonld += 1
             except (ValueError, TypeError): pass
         types = sorted(set(parser.schema_types))
-        jsonld_score = min(15, 5 * int(valid_jsonld > 0) + 5 * int(bool(types)) + 5 * int(bool(types)))
+        jsonld_score = 5 * int(valid_jsonld > 0) + 5 * int(bool(types)) + 5 * int(parser.schema_org_context)
         checks.append(_result("JSON-LD structured data", jsonld_score, 15,
             f"{valid_jsonld}/{len(parser.jsonld_blocks)} valid JSON-LD blocks; types: {', '.join(types) or 'none detected'}",
-            {"blocks": len(parser.jsonld_blocks), "valid_blocks": valid_jsonld, "schema_types": types},
+            {"blocks": len(parser.jsonld_blocks), "valid_blocks": valid_jsonld, "schema_types": types,
+             "schema_org_context": parser.schema_org_context},
             "Add valid schema.org JSON-LD that describes the organization, products, or page content."))
 
         og_count = sum(1 for x in parser.links if "og" in x)
