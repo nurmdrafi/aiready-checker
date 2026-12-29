@@ -240,3 +240,10 @@ def test_sitemap_page_limit_is_bounded():
 
     with pytest.raises(ValueError, match="between 0 and 50"):
         audit("invalid", sitemap_pages=51)
+
+
+def test_package_version_matches_installed_metadata():
+    from importlib.metadata import version
+    from aiready_checker import __version__
+
+    assert __version__ == version("aiready-checker")
