@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse
 
 import httpx
+import httpcore
 from protego import Protego
 
 from .models import AuditReport, CheckResult
@@ -20,6 +21,39 @@ AGENTS = {
     "search": ["OAI-SearchBot", "PerplexityBot", "Claude-SearchBot", "DuckAssistBot"],
     "user_fetch": ["ChatGPT-User", "Perplexity-User", "Claude-User"],
 }
+
+
+class _PublicNetworkBackend(httpcore.SyncBackend):
+    """Resolve once per TCP connection, validate every result, then dial that IP."""
+    def connect_tcp(self, host: str, port: int, timeout=None, local_address=None, socket_options=None):
+        try:
+            addresses = [ipaddress.ip_address(host)]
+        except ValueError:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            addresses = list(dict.fromkeys(ipaddress.ip_address(info[4][0]) for info in infos))
+        if not addresses or any(not addr.is_global for addr in addresses):
+            raise ValueError(f"Refusing non-public destination: {host}")
+        # The TLS layer still receives the original URL hostname for SNI and
+        # certificate validation; only the underlying TCP dial uses this IP.
+        return super().connect_tcp(str(addresses[0]), port, timeout, local_address, socket_options)
+
+
+class PublicHTTPTransport(httpx.HTTPTransport):
+    """HTTPX transport that pins each connection to a vetted DNS answer."""
+    def __init__(self, timeout: float):
+        super().__init__(trust_env=False, retries=0)
+        previous = self._pool
+        self._pool = httpcore.ConnectionPool(
+            ssl_context=previous._ssl_context,
+            max_connections=previous._max_connections,
+            max_keepalive_connections=previous._max_keepalive_connections,
+            keepalive_expiry=previous._keepalive_expiry,
+            http1=previous._http1,
+            http2=previous._http2,
+            retries=0,
+            network_backend=_PublicNetworkBackend(),
+        )
+        previous.close()
 
 
 class PageParser(HTMLParser):
@@ -170,7 +204,7 @@ def audit(url: str, timeout: float = 15.0) -> AuditReport:
     _public_url(url)
     base = f"{parsed.scheme}://{parsed.netloc}"
     headers = {"User-Agent": "aiready-checker/0.1 (+https://github.com/nurmdrafi/aiready-checker)"}
-    with httpx.Client(timeout=timeout, follow_redirects=False, headers=headers) as client:
+    with httpx.Client(timeout=timeout, follow_redirects=False, headers=headers, transport=PublicHTTPTransport(timeout)) as client:
         page, error = _fetch(client, url)
         if page is None:
             raise RuntimeError(f"Could not fetch {url}: {error}")

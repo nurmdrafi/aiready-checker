@@ -48,7 +48,7 @@ Security-header evidence (CSP, HSTS, nosniff, Referrer-Policy) is reported as a 
 
 ## Safety and limitations
 
-Use against public sites you are authorized to inspect. The audit makes ordinary HTTP GET requests; it does not bypass authentication, CAPTCHAs, robots rules, or access controls. It does not execute JavaScript. Same-origin llms.txt links are checked with a bounded number of requests; cross-origin links are not fetched. A successful audit from your machine cannot prove that every crawler IP or network path gets the same response. Network/CDN bot challenges can differ from this scanner's results.
+Use against public sites you are authorized to inspect. DNS answers are checked and the TCP connection is pinned to the vetted public address; private, loopback, link-local, and reserved destinations are rejected, including redirect targets. The audit makes ordinary HTTP GET requests; it does not bypass authentication, CAPTCHAs, robots rules, or access controls. It does not execute JavaScript. Same-origin llms.txt links are checked with a bounded number of requests; cross-origin links are not fetched. A successful audit from your machine cannot prove that every crawler IP or network path gets the same response. Network/CDN bot challenges can differ from this scanner's results.
 
 ## Development
 

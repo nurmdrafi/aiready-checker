@@ -168,3 +168,27 @@ def test_cli_fail_under_range(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         main()
     assert exc.value.code == 2
+
+
+def test_network_backend_pins_resolved_public_ip(monkeypatch):
+    import socket
+    import httpcore
+    from aiready_checker.audit import _PublicNetworkBackend
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(None, None, None, None, ("93.184.216.34", 443))])
+    observed = []
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", lambda self, host, port, *a, **k: observed.append((host, port)) or object())
+    _PublicNetworkBackend().connect_tcp("sample.example", 443)
+    assert observed == [("93.184.216.34", 443)]
+
+
+def test_network_backend_blocks_mixed_public_private_dns(monkeypatch):
+    import socket
+    from aiready_checker.audit import _PublicNetworkBackend
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [
+        (None, None, None, None, ("93.184.216.34", 443)),
+        (None, None, None, None, ("10.0.0.2", 443)),
+    ])
+    with pytest.raises(ValueError, match="non-public"):
+        _PublicNetworkBackend().connect_tcp("rebinding.example", 443)
