@@ -6,15 +6,6 @@ import pytest
 from aiready_checker.audit import PageParser, audit
 
 
-@pytest.fixture(autouse=True)
-def public_dns_stub(monkeypatch):
-    import socket
-
-    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, **kwargs: [
-        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))
-    ])
-
-
 def test_page_parser_extracts_metadata_and_schema():
     parser = PageParser()
     parser.feed('<title>Hello</title><meta name="description" content="Desc"><h1>Hi</h1><script type="application/ld+json">{"@type":"Organization"}</script>')
@@ -53,7 +44,16 @@ def test_audit_with_mock_transport(monkeypatch):
 
     report = audit("https://example.com", probe_user_agents=True, sitemap_pages=1)
     assert report.max_score == 100
-    assert 0 <= report.score <= report.max_score
+    assert report.score == 55
+    assert {check.name: check.score for check in report.checks if check.max_score} == {
+        "robots.txt AI crawler policy": 20,
+        "XML sitemap": 10,
+        "llms.txt knowledge file": 0,
+        "Markdown discovery and delivery": 10,
+        "JSON-LD structured data": 0,
+        "Page metadata": 6,
+        "Initial HTML and content structure": 9,
+    }
     assert any(c.name == "robots.txt AI crawler policy" for c in report.checks)
     assert any(c.name == "Live user-agent response probes (simulated, non-scoring)" for c in report.checks)
     sampled = next(c for c in report.checks if c.name == "Sitemap page response sample (live, non-scoring)")
@@ -388,3 +388,55 @@ def test_audit_jsonld_points_require_distinct_evidence(monkeypatch):
     check_with = next(c for c in with_context.checks if c.name == "JSON-LD structured data")
     assert check_without.score == 10
     assert check_with.score == 15
+
+
+def test_cli_human_output_and_success_exit(monkeypatch, capsys):
+    import sys
+    from aiready_checker.cli import main
+    from aiready_checker.models import AuditReport
+
+    monkeypatch.setattr("aiready_checker.cli.audit", lambda url, **kwargs: AuditReport(url, 75, 100, "C", []))
+    monkeypatch.setattr(sys, "argv", ["aiready-checker", "https://example.com", "--fail-under", "75"])
+    main()
+    output = capsys.readouterr().out
+    assert "AI readiness: https://example.com" in output
+    assert "Score: 75/100 (grade C)" in output
+
+
+def test_cli_json_output(monkeypatch, capsys):
+    import sys
+    from aiready_checker.cli import main
+    from aiready_checker.models import AuditReport
+
+    monkeypatch.setattr("aiready_checker.cli.audit", lambda url, **kwargs: AuditReport(url, 75, 100, "C", []))
+    monkeypatch.setattr(sys, "argv", ["aiready-checker", "https://example.com", "--json"])
+    main()
+    data = json.loads(capsys.readouterr().out)
+    assert data["url"] == "https://example.com"
+    assert data["score"] == 75 and data["max_score"] == 100
+
+
+def test_cli_fail_under_nonzero_exit(monkeypatch):
+    import sys
+    from aiready_checker.cli import main
+    from aiready_checker.models import AuditReport
+
+    monkeypatch.setattr("aiready_checker.cli.audit", lambda url, **kwargs: AuditReport(url, 74, 100, "C", []))
+    monkeypatch.setattr(sys, "argv", ["aiready-checker", "https://example.com", "--fail-under", "75"])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+
+
+def test_cli_audit_error_exits_two(monkeypatch, capsys):
+    import sys
+    from aiready_checker.cli import main
+
+    def fail(url, **kwargs):
+        raise RuntimeError("fixture failure")
+    monkeypatch.setattr("aiready_checker.cli.audit", fail)
+    monkeypatch.setattr(sys, "argv", ["aiready-checker", "https://example.com"])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+    assert "fixture failure" in capsys.readouterr().err
