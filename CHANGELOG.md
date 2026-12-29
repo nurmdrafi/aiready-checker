@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-29
 
-- Add opt-in, non-scoring simulated User-Agent probes and bounded same-origin sitemap page sampling.
-- Add a composite GitHub Action and PyPI publishing attestations.
-- Clarify optional/emerging signals and use absolute documentation links.
+### Added
+- Opt-in, non-scoring simulated User-Agent probes for configured crawler identities.
+- Bounded, same-origin sitemap page response sampling (`--sitemap-pages`, up to 50 URLs).
+- Composite GitHub Action with score threshold and optional probe/sitemap inputs.
+- PyPI publication with provenance attestations enabled.
+
+### Changed
+- Clarify llms.txt and Markdown checks as emerging, optional signals.
+- Use absolute GitHub links for documentation shown on PyPI.
 
 ## 0.1.0 — 2026-12-29
 
