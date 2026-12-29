@@ -1,10 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 — 2026-12-29
 
-- Follow and revalidate public cross-host main-page redirects; ignore script/style/noscript text and reject HTML error-page fallbacks for robots/llms/Markdown checks.
-- Clarify robots 5xx/network messaging and correct JSON-LD scoring signals.
-- Bound all HTTP response bodies, retry later vetted public IP addresses, and constrain tested httpx versions.
+### Fixed
+- Follow and revalidate public cross-host main-page redirects; audit the final destination.
+- Ignore script, style, and noscript text when assessing initial HTML.
+- Reject HTML error-page fallbacks for robots.txt, llms.txt, and Markdown negotiation.
+- Distinguish robots.txt 5xx and network failures in report messages.
+- Give JSON-LD points for distinct evidence, including schema.org context.
+- Bound HTTP response bodies and retry later vetted public IP addresses.
+- Request identity content encoding to handle servers that return malformed compressed responses.
+
+### Changed
+- Constrain the tested httpx version range.
 
 ## 0.2.0 — 2026-12-29
 
