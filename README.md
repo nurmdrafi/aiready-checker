@@ -43,13 +43,13 @@ for check in report.checks:
 |---|---:|---|
 | robots.txt AI crawler policy | 20 | Simulates training, search, and user-fetch agents separately using Protego; reports crawl-delay. Training opt-out does not itself reduce search visibility. Missing robots.txt (4xx) and empty files are unspecified; 5xx/network errors are reported as unreachable and treated fail-closed per RFC 9309. |
 | Sitemap | 10 | Safely parses bounded XML from `/sitemap.xml` and up to five robots-declared sitemaps; malformed XML is not accepted. |
-| llms.txt knowledge file | 20 | Checks `/llms.txt` for H1, summary blockquote, and Markdown links; tests up to 20 same-origin link targets and reports `/llms-full.txt` presence/structure. |
-| Markdown discovery/delivery | 15 | Checks `rel="alternate" type="text/markdown"`, `rel="describedby"` to llms.txt, `Accept: text/markdown` response, and `Vary: Accept`. |
+| llms.txt knowledge file (emerging) | 20 | Checks `/llms.txt` for H1, summary blockquote, and Markdown links; tests up to 20 same-origin link targets and reports `/llms-full.txt` presence/structure. |
+| Markdown discovery/delivery (emerging) | 15 | Checks `rel="alternate" type="text/markdown"`, `rel="describedby"` to llms.txt, `Accept: text/markdown` response, and `Vary: Accept`. |
 | JSON-LD | 15 | Counts parseable JSON-LD blocks and extracts `@type` values, including `@graph`. This is not full schema.org validation. |
 | Page metadata | 10 | Title, description, Open Graph tag count, and canonical link. |
 | Initial HTML/content structure | 10 | Initial text length, H1 count, language declaration, and image alt attributes. No JavaScript is executed. |
 
-Security-header evidence (CSP, HSTS, nosniff, Referrer-Policy) is reported as a separate, non-scoring technical check. Total: 100 points. Findings preserve the evidence and recommendations so users can assess the score instead of treating it as an opaque grade. See [scoring methodology](docs/scoring.md) for interpretation and limitations.
+Security-header evidence (CSP, HSTS, nosniff, Referrer-Policy) is reported as a separate, non-scoring technical check. Total: 100 points. Findings preserve the evidence and recommendations so users can assess the score instead of treating it as an opaque grade. See [scoring methodology](https://github.com/nurmdrafi/aiready-checker/blob/main/docs/scoring.md) for interpretation and limitations.
 
 ## Safety and limitations
 
@@ -57,7 +57,7 @@ Use against public sites you are authorized to inspect. DNS answers are checked 
 
 ## Releases
 
-Release automation validates version tags, attaches built artifacts to GitHub Releases, and publishes published releases to PyPI using Trusted Publishing. See [release instructions](docs/releasing.md) before cutting a release.
+Release automation validates version tags, attaches built artifacts to GitHub Releases, and publishes published releases to PyPI using Trusted Publishing. See [release instructions](https://github.com/nurmdrafi/aiready-checker/blob/main/docs/releasing.md) before cutting a release.
 
 ## Development
 
@@ -66,4 +66,4 @@ uv sync --all-groups
 uv run pytest
 ```
 
-Crawler source references: [docs/crawler-sources.md](docs/crawler-sources.md). Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: see [SECURITY.md](SECURITY.md). Community guidelines: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). MIT licensed.
+Crawler source references: [crawler-sources documentation](https://github.com/nurmdrafi/aiready-checker/blob/main/docs/crawler-sources.md). Contributions: see [CONTRIBUTING.md](https://github.com/nurmdrafi/aiready-checker/blob/main/CONTRIBUTING.md). Security reports: see [SECURITY.md](https://github.com/nurmdrafi/aiready-checker/blob/main/SECURITY.md). Community guidelines: [CODE_OF_CONDUCT.md](https://github.com/nurmdrafi/aiready-checker/blob/main/CODE_OF_CONDUCT.md). MIT licensed.

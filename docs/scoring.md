@@ -1,6 +1,6 @@
 # Scoring methodology
 
-The score is a **transparent checklist**, not an industry standard or a measure of citation probability. Maximum points sum to 100. Each check returns its evidence and recommendation. The initial weights are provisional and may change only with a documented release note.
+The score is a **transparent checklist**, not an industry standard or a measure of citation probability. The llms.txt and Markdown checks are explicitly **emerging, optional signals**: they measure discoverability and delivery conventions, not evidence that a major crawler consumes them. They remain provisional contributors to the score and should not be interpreted as standards-based requirements. Maximum points sum to 100. Each check returns its evidence and recommendation. The initial weights are provisional and may change only with a documented release note.
 
 ## Principles
 
