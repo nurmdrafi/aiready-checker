@@ -24,4 +24,6 @@ jobs:
       - name: Publish GitHub release with artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+          gh workflow run publish.yml --ref main -f tag="$GITHUB_REF_NAME"
