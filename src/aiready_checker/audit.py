@@ -151,21 +151,27 @@ def _public_url(url: str) -> None:
 
 
 def _fetch(client: httpx.Client, url: str, *, headers: Optional[dict] = None,
-           follow_redirects: Optional[bool] = None) -> Tuple[Optional[httpx.Response], Optional[str]]:
+           follow_redirects: Optional[bool] = None, max_bytes: Optional[int] = None) -> Tuple[Optional[httpx.Response], Optional[str]]:
     try:
         current = url
         for _ in range(6):
             _public_url(current)
-            response = client.get(current, headers=headers, follow_redirects=False)
-            if response.is_redirect:
-                location = response.headers.get("location")
-                if not location: return response, None
-                destination = urljoin(str(response.url), location)
-                if urlparse(destination).netloc.lower() != urlparse(current).netloc.lower():
-                    return response, None
-                current = destination
-                continue
-            return response, None
+            with client.stream("GET", current, headers=headers, follow_redirects=False) as streamed:
+                if streamed.is_redirect:
+                    location = streamed.headers.get("location")
+                    if not location: return httpx.Response(streamed.status_code, headers=streamed.headers, request=streamed.request), None
+                    destination = urljoin(str(streamed.url), location)
+                    if urlparse(destination).netloc.lower() != urlparse(current).netloc.lower():
+                        return httpx.Response(streamed.status_code, headers=streamed.headers, request=streamed.request), None
+                    current = destination
+                    continue
+                body = bytearray()
+                for chunk in streamed.iter_bytes():
+                    body.extend(chunk)
+                    if max_bytes is not None and len(body) > max_bytes:
+                        return None, f"response exceeds {max_bytes}-byte limit"
+                response = httpx.Response(streamed.status_code, headers=streamed.headers, content=bytes(body), request=streamed.request)
+                return response, None
         return None, "redirect limit exceeded"
     except (httpx.HTTPError, ValueError) as exc:
         return None, f"{type(exc).__name__}: {exc}"
@@ -249,7 +255,7 @@ def audit(url: str, timeout: float = 15.0) -> AuditReport:
         for target in sitemap_targets:
             try:
                 _public_url(target)
-                sitemap_response, fetch_error = _fetch(client, target)
+                sitemap_response, fetch_error = _fetch(client, target, max_bytes=2_000_000)
                 parsed_map = _sitemap(sitemap_response.text) if sitemap_response and sitemap_response.status_code == 200 else {"valid": False}
                 sitemap_evidence.append({"url": target, "status": sitemap_response.status_code if sitemap_response else None, "valid": parsed_map["valid"], "type": parsed_map.get("type"), "entry_count": len(parsed_map.get("urls", [])), "fetch_error": fetch_error})
             except ValueError as exc:
