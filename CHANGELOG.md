@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add opt-in, non-scoring simulated User-Agent probes and bounded same-origin sitemap page sampling.
+- Add a composite GitHub Action and PyPI publishing attestations.
+- Clarify optional/emerging signals and use absolute documentation links.
+
 ## 0.1.0 — 2026-12-29
 
 ### Added

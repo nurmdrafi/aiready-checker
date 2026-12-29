@@ -12,12 +12,14 @@ def main() -> None:
     parser.add_argument("url", help="Absolute website URL (http or https)")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
     parser.add_argument("--fail-under", type=int, metavar="SCORE", help="Exit 1 if score is below SCORE (0–100)")
+    parser.add_argument("--probe-user-agents", action="store_true", help="Send one simulated request per listed crawler User-Agent (adds requests; results are non-scoring)")
+    parser.add_argument("--sitemap-pages", type=int, default=0, metavar="N", help="Check up to N same-origin sitemap URLs (0–50; default: disabled)")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = parser.parse_args()
     if args.fail_under is not None and not 0 <= args.fail_under <= 100:
         parser.error("--fail-under must be between 0 and 100")
     try:
-        report = audit(args.url)
+        report = audit(args.url, probe_user_agents=args.probe_user_agents, sitemap_pages=args.sitemap_pages)
     except (ValueError, RuntimeError) as exc:
         print(f"aiready-checker: {exc}", file=sys.stderr)
         raise SystemExit(2)

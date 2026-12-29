@@ -34,3 +34,8 @@ Please open an issue before proposing major scoring changes. Reports should incl
 Robots fetch outcomes are distinguished: 4xx means unavailable/missing and is treated as unspecified; a successful empty file is also unspecified. RFC 9309 requires crawlers to assume complete disallow during 5xx/network unreachability, so the checker does not award the default-allow points for those states. This is a diagnostic convention, not access control.
 
 Security headers are listed as a separate technical observation and do not contribute to the 100-point readiness score. Sitemap XML is parsed with the standard library (DTD/entity declarations rejected), capped at 2 MB/10,000 parsed entries, and at most five robots-declared sitemap URLs are fetched. Requests validate all DNS answers and pin TCP connections to a public IP to reduce DNS-rebinding SSRF exposure.
+
+
+## Optional live checks
+
+`--probe-user-agents` sends one request for each configured crawler User-Agent from the audit machine. These observations are non-scoring and only report the response seen from that network; they do not establish what a real crawler can access. `--sitemap-pages N` samples up to 50 same-origin sitemap URLs, is disabled by default, and is also non-scoring. Each sampled response is capped at 128 KB.

@@ -192,3 +192,48 @@ def test_network_backend_blocks_mixed_public_private_dns(monkeypatch):
     ])
     with pytest.raises(ValueError, match="non-public"):
         _PublicNetworkBackend().connect_tcp("rebinding.example", 443)
+
+
+def test_live_agent_probes_are_simulated_and_report_http_statuses(monkeypatch):
+    import importlib
+    module = importlib.import_module("aiready_checker.audit")
+    AGENTS, _live_agent_probes = module.AGENTS, module._live_agent_probes
+    monkeypatch.setattr(module, "_public_url", lambda url: None)
+    seen = []
+    def handler(request):
+        agent = request.headers["user-agent"]
+        seen.append(agent)
+        return httpx.Response(403 if agent == "GPTBot" else 200)
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    results = _live_agent_probes(client, "https://example.com/")
+    client.close()
+    assert len(seen) == sum(map(len, AGENTS.values()))
+    gpt = next(result for result in results if result["agent"] == "GPTBot")
+    assert gpt["classification"] == "blocked_or_rate_limited"
+    assert gpt["status"] == 403
+
+
+def test_sitemap_page_probes_are_same_origin_deduplicated_and_bounded(monkeypatch):
+    import importlib
+    module = importlib.import_module("aiready_checker.audit")
+    _sitemap_page_probes = module._sitemap_page_probes
+    monkeypatch.setattr(module, "_public_url", lambda url: None)
+    requested = []
+    def handler(request):
+        requested.append(str(request.url))
+        return httpx.Response(200, headers={"content-type": "text/html"})
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    result = _sitemap_page_probes(client, [
+        "https://example.com/a", "https://example.com/a",
+        "https://external.example/b", "https://example.com/c",
+    ], "example.com", 1)
+    client.close()
+    assert requested == ["https://example.com/a"]
+    assert result[0]["status"] == 200
+
+
+def test_sitemap_page_limit_is_bounded():
+    from aiready_checker.audit import audit
+
+    with pytest.raises(ValueError, match="between 0 and 50"):
+        audit("invalid", sitemap_pages=51)

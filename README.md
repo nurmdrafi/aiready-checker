@@ -22,9 +22,25 @@ uv tool install aiready-checker
 aiready-checker https://example.com
 aiready-checker https://example.com --json
 aiready-checker https://example.com --fail-under 70
+# Optional: 15 simulated crawler User-Agent requests (non-scoring)
+aiready-checker https://example.com --probe-user-agents
+# Optional: sample up to 20 same-origin pages listed in the sitemap
+aiready-checker https://example.com --sitemap-pages 20
 ```
 
-`--fail-under` exits 1 when the percentage score is below the threshold. Invalid input or an unreachable/erroring main page exits 2.
+`--fail-under` exits 1 when the percentage score is below the threshold. Invalid input or an unreachable/erroring main page exits 2. Optional live probes add requests from your network; they are explicitly non-scoring and cannot reproduce real crawler IPs. Sitemap page sampling is same-origin, capped at 50 URLs, and off by default.
+
+## GitHub Action
+
+A composite action is available for CI. Pin it to a release tag when using it in production; `@main` tracks unreleased changes.
+
+```yaml
+- uses: nurmdrafi/aiready-checker/.github/actions/aiready-checker@main
+  with:
+    url: https://example.com
+    fail-under: "70"
+    sitemap-pages: "20"
+```
 
 ## Python API
 

@@ -23,4 +23,7 @@ jobs:
           ref: ${{ inputs.tag || github.event.release.tag_name }}
       - uses: astral-sh/setup-uv@v6
       - run: uv build
-      - run: uv publish
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          attestations: true

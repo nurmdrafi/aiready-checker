@@ -1,0 +1,39 @@
+name: aiready-checker
+description: Run a bounded AI-crawler readiness audit in CI
+inputs:
+  url:
+    description: Public HTTP(S) site URL to audit
+    required: true
+  fail-under:
+    description: Optional score threshold from 0 to 100
+    required: false
+    default: ""
+  probe-user-agents:
+    description: Send simulated requests using the listed crawler User-Agent strings
+    required: false
+    default: "false"
+  sitemap-pages:
+    description: Check up to 50 same-origin sitemap URLs; zero disables page sampling
+    required: false
+    default: "0"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: "3.13"
+    - name: Install action package
+      shell: bash
+      run: python -m pip install --disable-pip-version-check "$GITHUB_ACTION_PATH/../../.."
+    - name: Run audit
+      shell: bash
+      env:
+        AUDIT_URL: ${{ inputs.url }}
+        FAIL_UNDER: ${{ inputs.fail-under }}
+        PROBE_AGENTS: ${{ inputs.probe-user-agents }}
+        SITEMAP_PAGES: ${{ inputs.sitemap-pages }}
+      run: |
+        args=("$AUDIT_URL" "--sitemap-pages" "$SITEMAP_PAGES")
+        if [[ -n "$FAIL_UNDER" ]]; then args+=(--fail-under "$FAIL_UNDER"); fi
+        if [[ "$PROBE_AGENTS" == "true" ]]; then args+=(--probe-user-agents); fi
+        aiready-checker "${args[@]}"

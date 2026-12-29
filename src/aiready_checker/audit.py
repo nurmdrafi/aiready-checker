@@ -202,10 +202,46 @@ def _sitemap(data: str) -> dict:
         return {"valid": False, "error": str(exc), "urls": [], "sitemaps": []}
 
 
-def audit(url: str, timeout: float = 15.0) -> AuditReport:
+
+def _live_agent_probes(client: httpx.Client, url: str) -> List[dict]:
+    results = []
+    for category, agents in AGENTS.items():
+        for agent in agents:
+            response, error = _fetch(client, url, headers={"User-Agent": agent}, max_bytes=64_000)
+            status = response.status_code if response else None
+            classification = ("network_error" if error else
+                              "blocked_or_rate_limited" if status in (403, 429) else
+                              "server_error" if status is not None and status >= 500 else
+                              "responded" if status is not None and 200 <= status < 400 else "http_error")
+            results.append({"agent": agent, "intent": category, "status": status,
+                            "classification": classification, "error": error,
+                            "server": response.headers.get("server") if response else None})
+    return results
+
+
+def _sitemap_page_probes(client: httpx.Client, urls: List[str], origin: str, limit: int) -> List[dict]:
+    results = []
+    seen = set()
+    for target in urls:
+        parsed = urlparse(target)
+        if parsed.netloc.lower() != origin.lower() or target in seen:
+            continue
+        seen.add(target)
+        response, error = _fetch(client, target, max_bytes=128_000)
+        results.append({"url": target, "status": response.status_code if response else None,
+                        "content_type": response.headers.get("content-type") if response else None,
+                        "error": error})
+        if len(results) >= limit:
+            break
+    return results
+
+
+def audit(url: str, timeout: float = 15.0, *, probe_user_agents: bool = False, sitemap_pages: int = 0) -> AuditReport:
     """Audit a public HTTP(S) URL. Raises ValueError for invalid input and
     RuntimeError if the main page cannot be fetched successfully.
     """
+    if not 0 <= sitemap_pages <= 50:
+        raise ValueError("sitemap_pages must be between 0 and 50")
     parsed = urlparse(url)
     _public_url(url)
     base = f"{parsed.scheme}://{parsed.netloc}"
@@ -252,11 +288,13 @@ def audit(url: str, timeout: float = 15.0) -> AuditReport:
         robots_sitemaps = re.findall(r"^\s*sitemap\s*:\s*(\S+)", robots_text, re.I | re.M)[:5]
         sitemap_targets = [base + "/sitemap.xml"] + robots_sitemaps
         sitemap_evidence = []
+        sitemap_urls: List[str] = []
         for target in sitemap_targets:
             try:
                 _public_url(target)
                 sitemap_response, fetch_error = _fetch(client, target, max_bytes=2_000_000)
                 parsed_map = _sitemap(sitemap_response.text) if sitemap_response and sitemap_response.status_code == 200 else {"valid": False}
+                sitemap_urls.extend(parsed_map.get("urls", []))
                 sitemap_evidence.append({"url": target, "status": sitemap_response.status_code if sitemap_response else None, "valid": parsed_map["valid"], "type": parsed_map.get("type"), "entry_count": len(parsed_map.get("urls", [])), "fetch_error": fetch_error})
             except ValueError as exc:
                 sitemap_evidence.append({"url": target, "valid": False, "fetch_error": str(exc)})
@@ -265,6 +303,14 @@ def audit(url: str, timeout: float = 15.0) -> AuditReport:
             "Valid XML sitemap found" if sitemap_found else "No valid XML sitemap found",
             {"found_at_standard_path": bool(sitemap_evidence and sitemap_evidence[0]["valid"]), "declared_in_robots": robots_sitemaps, "sitemaps": sitemap_evidence},
             "Publish a sitemap (or declare its URL in robots.txt) so crawlers can discover pages."))
+        if sitemap_pages:
+            sampled_pages = _sitemap_page_probes(client, sitemap_urls, parsed.netloc, sitemap_pages)
+            checks.append(CheckResult(
+                "Sitemap page response sample (live, non-scoring)", 0, 0, "info",
+                f"Checked {len(sampled_pages)} same-origin sitemap URLs; this is a bounded sample, not a full-site guarantee",
+                {"requested_limit": sitemap_pages, "checked": len(sampled_pages), "pages": sampled_pages,
+                 "note": "Only same-origin URLs are requested; each response is capped at 128 KB."},
+                ["Review non-2xx responses; this sample cannot verify all sitemap URLs."]))
 
         llms: Dict[str, str] = {}
         llms_fetch: Dict[str, Optional[str]] = {}
@@ -343,6 +389,17 @@ def audit(url: str, timeout: float = 15.0) -> AuditReport:
              "language": parser.language or None, "images": parser.image_count, "images_with_alt": parser.images_with_alt,
              "note": "This measures initial HTML only; no browser JavaScript execution."},
             "Ensure important content is in initial HTML; use clear headings, declare language, and provide image alt text."))
+
+        if probe_user_agents:
+            probe_results = _live_agent_probes(client, str(page.url))
+            counts = {key: sum(result["classification"] == key for result in probe_results)
+                      for key in ("responded", "blocked_or_rate_limited", "server_error", "network_error", "http_error")}
+            checks.append(CheckResult(
+                "Live user-agent response probes (simulated, non-scoring)", 0, 0, "info",
+                f"Sent {len(probe_results)} requests from this auditor's network; {counts['blocked_or_rate_limited']} returned 403/429",
+                {"results": probe_results, "counts": counts,
+                 "note": "User-Agent strings are simulated from this machine; results do not represent real crawler IPs, networks, or authentication contexts."},
+                ["Treat 403/429 and server errors as leads for investigation, not proof of crawler behavior."]))
 
         security_headers = {"content-security-policy": page.headers.get("content-security-policy"), "strict-transport-security": page.headers.get("strict-transport-security"), "x-content-type-options": page.headers.get("x-content-type-options"), "referrer-policy": page.headers.get("referrer-policy")}
         security_score = sum(bool(value) for value in security_headers.values())
