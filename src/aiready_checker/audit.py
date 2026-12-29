@@ -286,7 +286,7 @@ def audit(url: str, timeout: float = 15.0, *, probe_user_agents: bool = False, s
     parsed = urlparse(url)
     _public_url(url)
     base = f"{parsed.scheme}://{parsed.netloc}"
-    headers = {"User-Agent": "aiready-checker/0.1 (+https://github.com/nurmdrafi/aiready-checker)"}
+    headers = {"User-Agent": "aiready-checker/0.1 (+https://github.com/nurmdrafi/aiready-checker)", "Accept-Encoding": "identity"}
     with httpx.Client(timeout=timeout, follow_redirects=False, headers=headers, transport=PublicHTTPTransport(timeout)) as client:
         page, error = _fetch(client, url, allow_cross_origin_redirects=True)
         if page is None:

@@ -31,7 +31,9 @@ def test_invalid_url_rejected():
 
 
 def test_audit_with_mock_transport(monkeypatch):
+    request_encodings = []
     def handler(request):
+        request_encodings.append(request.headers.get("accept-encoding"))
         path = request.url.path
         if path == "/robots.txt":
             return httpx.Response(200, text="User-agent: *\nAllow: /\n")
@@ -57,6 +59,7 @@ def test_audit_with_mock_transport(monkeypatch):
     sampled = next(c for c in report.checks if c.name == "Sitemap page response sample (live, non-scoring)")
     assert sampled.details["checked"] == 1
     assert report.to_dict()["url"] == "https://example.com"
+    assert request_encodings and all(value == "identity" for value in request_encodings)
 
 
 def test_page_parser_collects_graph_schema_types_and_image_alt():
