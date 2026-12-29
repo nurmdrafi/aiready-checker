@@ -1,5 +1,10 @@
 # aiready-checker
 
+[![CI](https://github.com/nurmdrafi/aiready-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/nurmdrafi/aiready-checker/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/aiready-checker)](https://pypi.org/project/aiready-checker/)
+[![Python versions](https://img.shields.io/pypi/pyversions/aiready-checker)](https://pypi.org/project/aiready-checker/)
+
+
 **An open-source website audit for AI crawlers and answer engines.** It checks crawler policy, machine-readable site guidance, and how much useful content is present in initial HTML. It is deterministic, explainable, and does not call an LLM or send telemetry.
 
 > A score is a diagnostic, not a prediction that an AI service will crawl, index, cite, or recommend a site. Bot behavior and ranking systems vary.
